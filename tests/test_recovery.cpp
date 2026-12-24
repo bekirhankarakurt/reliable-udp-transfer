@@ -177,9 +177,13 @@ void test_no_spurious_storm() {
     reordered.hold_second_copy = 2;
     check_stats(run("retransmission reordered by 2", reordered), 1, 0, 1);
 
-    // A longer delay costs one extra copy, not one per ACK.
+    // Declared lost, but its ACK is read in the same batch, before a copy goes out.
     reordered.hold_second_copy = 10;
-    check_stats(run("retransmission reordered by 10", reordered), 2, 1, 1);
+    check_stats(run("retransmission reordered by 10", reordered), 1, 1, 1);
+
+    // A delay of several windows costs one extra copy, not one per ACK.
+    reordered.hold_second_copy = 100;
+    check_stats(run("retransmission reordered by 100", reordered), 2, 1, 1);
 }
 
 void test_new_loss_beside_lost_retransmission() {
