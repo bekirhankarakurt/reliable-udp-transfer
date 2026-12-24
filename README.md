@@ -18,6 +18,8 @@ Reliable, integrity-checked file transfer over plain UDP in C++17: sliding windo
 
 ## Demo
 
+The output below was captured with v1.0.0, before lost retransmissions were recovered without the RTO; the lossy runs have not been re-measured since.
+
 Real output from a 20 MB transfer on loopback (`recv` in one terminal, `send` in the other):
 
 ```text
@@ -187,7 +189,7 @@ Design trade-offs:
 |---|---|---|
 | Single-threaded, poll-driven session per side | No locks, deterministic, easy to reason about and sanitize | One transfer per `recv`; run several receivers on different ports for parallelism |
 | 256-bit SACK bitmap per ACK, window capped at 256 | Precise loss detection with a fixed-size ACK (48 B) | Caps throughput at 256 x chunk / RTT (~15 MiB/s at 20 ms RTT) |
-| Loss inferred from SACK gaps (3 later chunks) plus RTO | Recovers without waiting for timers | Retransmissions are timer-recovered only, so loss of a retransmit costs an RTO |
+| Loss inferred from SACK gaps (3 later chunks) plus RTO; a retransmission is resent once chunks sent 3 or more packets after it are SACKed | Recovers without waiting for timers, even when the retransmission is lost too | Needs new chunks sent after the retransmission, so losses at the very end of a file still cost an RTO; heavy reordering can cause an extra copy |
 | AIMD, one window cut per loss episode | Simple, fair, easy to verify | Matches Reno behaviour; no CUBIC/BBR-style probing |
 | ACK per burst of up to 16 data packets | Far fewer ACKs and wake-ups | Slightly coarser RTT sampling |
 | Resume = contiguous prefix only | State file is 52 bytes and always consistent | Chunks received after the first gap are re-sent |
@@ -195,6 +197,8 @@ Design trade-offs:
 | Impairment applied on receive | Needs no timers or threads, works on any `Channel` | Simulated delay is per direction and per process |
 
 ### Benchmark vs TCP
+
+Measured with v1.0.0; not re-measured since the change to lost-retransmission recovery.
 
 `rudp_bench 64 4` (container VM, 4 vCPU; loopback rows move 64 MiB, simulated rows 4 MiB). rudp numbers include SHA-256 on both ends; TCP has no integrity pass. The last column is the Mathis steady-state bound for TCP Reno (MSS 1460 B) - a **model**, not a measurement, because inducing loss on real TCP needs `tc`/root.
 
@@ -241,6 +245,7 @@ ctest --test-dir build --output-on-failure
 | `packet` | Header/SYN/ACK round trips, endianness, malformed input |
 | `protocol` | Jacobson/Karels maths, backoff clamps, AIMD slow start / increase / decrease |
 | `progress` | Bar and byte formatting, throttled reporter |
+| `recovery` | Lost and reordered retransmissions on a scripted link: exact retransmit and window-cut counts, repeated and truncated ACKs, ACK loss, RTO fallback |
 | `transfer` | Sizes 0..300 kB, odd chunk/window, 10-25% loss, duplicates + reordering, corrupted data detected, resume + stale state, timeouts and cancellation |
 | `udp` | Real loopback UDP transfer |
 
@@ -289,7 +294,7 @@ Sanitizer run: `cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DRUDP_SANITIZ
 - [x] SHA-256 end-to-end verification
 - [x] Progress bar, sender/receiver CLI
 - [x] Loss/latency simulation without `tc`
-- [ ] Fast retransmit of lost retransmissions (avoid RTO)
+- [x] Fast retransmit of lost retransmissions (avoid RTO)
 - [ ] Multi-file / directory transfer
 - [ ] IPv6
 - [ ] Authenticated encryption (pre-shared key)
