@@ -6,7 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Fast retransmit of lost retransmissions: when SACKs show that packets sent after a retransmission were delivered but the retransmission was not, it is sent again without waiting for the RTO and without another window cut in the same loss episode.
+- `SenderStats::lost_retransmits` and `SenderStats::window_cuts`.
+
 ### Fixed
+- A new loss reported by the same ACK as a loss from an earlier episode now reduces the congestion window instead of being ignored.
 - The receiver now locks to the address of the SYN sender and the sender only accepts datagrams from the host it sends to, so a third host can no longer redirect ACKs or forge a cumulative ACK and FIN-ACK to fake a successful transfer.
 - A SYN whose file size makes the chunk count wrap is rejected instead of being treated as an empty, verified file.
 
