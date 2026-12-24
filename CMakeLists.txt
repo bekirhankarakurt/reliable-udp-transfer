@@ -50,7 +50,7 @@ endif()
 
 if(RUDP_BUILD_TESTS)
   enable_testing()
-  foreach(name sha256 packet protocol progress transfer udp)
+  foreach(name sha256 packet protocol progress recovery transfer udp)
     add_executable(test_${name} tests/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE rudp rudp_flags)
     add_test(NAME ${name} COMMAND test_${name})

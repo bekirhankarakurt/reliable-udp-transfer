@@ -48,6 +48,8 @@ struct SenderStats {
     std::uint64_t retransmits = 0;
     std::uint64_t timeouts = 0;        // RTO expirations
     std::uint64_t fast_losses = 0;     // losses inferred from SACK gaps
+    std::uint64_t lost_retransmits = 0;  // retransmissions found lost without waiting for the RTO
+    std::uint64_t window_cuts = 0;       // window reductions caused by fast losses
     double srtt_ms = 0.0;
     double duration_s = 0.0;
     std::string sha256;

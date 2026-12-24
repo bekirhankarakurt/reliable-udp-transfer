@@ -16,12 +16,13 @@ using Ms = std::chrono::milliseconds;
 
 constexpr Ms kPollSlice{50};
 constexpr int kMaxDrainPerWake = 256;
-constexpr unsigned kFastLossDistance = 3;  // later chunks SACKed before a gap counts as lost
+constexpr unsigned kFastLossDistance = 3;  // later packets delivered before a gap counts as lost
 
 enum class ChunkState : std::uint8_t { Pending, InFlight, Lost, Done };
 
 struct Slot {
     Clock::time_point sent{};
+    std::uint64_t order = 0;  // position of the latest transmission in the sent packet stream
     std::uint8_t transmissions = 0;
     ChunkState state = ChunkState::Pending;
 };
@@ -273,6 +274,7 @@ private:
         channel_.send(encode_packet(Header{PacketType::Data, 0, session_, seq}, buffer_.data(), length));
         Slot& slot = slots_[seq];
         slot.sent = now;
+        slot.order = ++sent_order_;
         slot.state = ChunkState::InFlight;
         if (slot.transmissions < 255) ++slot.transmissions;
         if (slot.transmissions > 1) ++result_.stats.retransmits;
@@ -287,6 +289,9 @@ private:
         if (slot.state != ChunkState::InFlight && slot.state != ChunkState::Lost) return false;
         if (slot.state == ChunkState::InFlight) --inflight_;
         slot.state = ChunkState::Done;
+        // An ACK for a retransmitted chunk may refer to any of its copies, so only
+        // chunks sent once prove how far the sent packet stream was delivered.
+        if (slot.transmissions == 1) delivered_order_ = std::max(delivered_order_, slot.order);
         return true;
     }
 
@@ -328,21 +333,28 @@ private:
         report_progress();
     }
 
-    // SACK-based loss inference: a chunk with kFastLossDistance later chunks
-    // already delivered is considered lost. Retransmissions are left to the timer.
+    // SACK-based loss inference: a chunk is considered lost once a chunk at least
+    // kFastLossDistance further on was delivered. A retransmission must also trail
+    // the delivered part of the sent packet stream by that distance: chunks SACKed
+    // before it was sent say nothing about it, so each copy is judged at most once.
     void detect_gaps(std::uint32_t highest) {
         bool lost_any = false;
-        std::uint32_t first_lost = 0;
+        bool new_episode = false;
         for (std::uint32_t seq = base_; seq < next_ && seq + kFastLossDistance <= highest; ++seq) {
-            Slot& slot = slots_[seq];
-            if (slot.state != ChunkState::InFlight || slot.transmissions != 1) continue;
-            if (!lost_any) first_lost = seq;
+            const Slot& slot = slots_[seq];
+            if (slot.state != ChunkState::InFlight) continue;
+            if (slot.transmissions > 1) {
+                if (slot.order + kFastLossDistance > delivered_order_) continue;
+                ++result_.stats.lost_retransmits;
+            }
             lost_any = true;
+            new_episode = new_episode || seq >= recover_;
             mark_lost(seq);
         }
         if (lost_any) {
             ++result_.stats.fast_losses;
-            if (first_lost >= recover_) {  // one window reduction per loss episode
+            if (new_episode) {  // one window reduction per loss episode
+                ++result_.stats.window_cuts;
                 cc_.on_fast_loss();
                 recover_ = next_;
             }
@@ -373,6 +385,8 @@ private:
     std::uint32_t retx_cursor_ = 0;  // no Lost chunk exists below this index
     std::uint32_t recover_ = 0;      // losses of chunks below this are part of an earlier episode
     std::size_t inflight_ = 0;
+    std::uint64_t sent_order_ = 0;       // DATA packets sent so far
+    std::uint64_t delivered_order_ = 0;  // latest sent packet known to be delivered
 };
 
 }  // namespace
